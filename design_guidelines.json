@@ -1,0 +1,155 @@
+{
+  "identity": {
+    "persona": "E1: The Anti-AI Designer",
+    "mission": "Create a 'Sacred Geometry Studio' that feels like an ancient temple discovered on a spaceship. Blend mysticism with high-precision SaaS tools. Avoid generic 'wellness app' pastels.",
+    "principles": [
+      "Fusion over Imitation: Mix 'Vedic Altar' aesthetics with 'Sci-Fi HUD' precision.",
+      "Emotion First: Every interaction should feel like a ritual or a breath.",
+      "Content is King: The generated art is the deity; the UI is the temple architecture."
+    ]
+  },
+  "typography": {
+    "primary_font": "Cormorant Garamond",
+    "secondary_font": "Manrope",
+    "usage": {
+      "headings": {
+        "font": "Cormorant Garamond",
+        "weights": ["Light (300)", "Regular (400)", "Medium (500)"],
+        "tracking": "tracking-tight",
+        "case": "Capitalize or Uppercase for small labels"
+      },
+      "body": {
+        "font": "Manrope",
+        "weights": ["Light (300)", "Regular (400)"],
+        "tracking": "tracking-normal"
+      },
+      "mono": {
+        "font": "JetBrains Mono",
+        "usage": "Data points, coordinates, technical specs"
+      }
+    }
+  },
+  "colors": {
+    "theme_strategy": "Dual Mode - 'Midnight Cosmos' (Dark) vs 'Sacred Parchment' (Light)",
+    "palette": {
+      "dark": {
+        "background": "#020617",
+        "foreground": "#E2E8F0",
+        "primary": "#2DD4BF",
+        "primary_foreground": "#020617",
+        "secondary": "#1E293B",
+        "accent": "#A855F7",
+        "muted": "#334155",
+        "border": "#1E293B"
+      },
+      "light": {
+        "background": "#FDFBF7",
+        "foreground": "#1C1917",
+        "primary": "#0D9488",
+        "primary_foreground": "#FFFFFF",
+        "secondary": "#E7E5E4",
+        "accent": "#9333EA",
+        "muted": "#D6D3D1",
+        "border": "#E7E5E4"
+      },
+      "shared": {
+        "gold": "#D4AF37",
+        "void": "#000000",
+        "error": "#EF4444",
+        "success": "#10B981"
+      }
+    },
+    "gradients": {
+      "mystic_glow": "bg-gradient-to-r from-teal-500 via-purple-500 to-amber-500",
+      "void_depth": "bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900 via-[#020617] to-black"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "rounded-full px-8 py-3 bg-primary text-primary-foreground hover:bg-primary/90 transition-all duration-300 shadow-[0_0_20px_rgba(45,212,191,0.3)] hover:shadow-[0_0_30px_rgba(45,212,191,0.5)] font-secondary tracking-wide uppercase text-xs font-bold",
+      "secondary": "rounded-full px-8 py-3 bg-transparent border border-border text-foreground hover:bg-accent/10 hover:border-accent/50 transition-all duration-300 font-secondary tracking-wide uppercase text-xs",
+      "ghost": "hover:bg-accent/10 hover:text-accent transition-colors duration-200"
+    },
+    "cards": {
+      "glass_altar": "bg-background/40 backdrop-blur-xl border border-white/10 dark:border-white/5 rounded-2xl shadow-xl hover:shadow-2xl transition-all duration-500 hover:-translate-y-1 overflow-hidden",
+      "solid_sacred": "bg-card text-card-foreground border border-border rounded-xl shadow-sm"
+    },
+    "inputs": {
+      "minimal": "bg-transparent border-b border-border focus:border-primary focus:ring-0 rounded-none px-0 py-2 transition-colors placeholder:text-muted-foreground/50 text-lg font-light font-secondary"
+    },
+    "navigation": {
+      "style": "Floating glass pill",
+      "position": "Fixed top-6 left-1/2 -translate-x-1/2 z-50",
+      "classes": "bg-black/20 backdrop-blur-lg border border-white/10 rounded-full px-6 py-3 flex items-center gap-6"
+    }
+  },
+  "visual_enhancers": {
+    "borders": "1px solid rgba(255,255,255,0.08)",
+    "shadows": {
+      "glow": "0 0 40px -10px rgba(168, 85, 247, 0.3)",
+      "deep": "0 25px 50px -12px rgba(0, 0, 0, 0.5)"
+    },
+    "textures": "Use subtle noise overlays (opacity 0.03) to prevent 'flat' digital look.",
+    "decorations": [
+      "Thin 1px lines running vertically through sections (Grid lines)",
+      "Rotating geometric outlines in backgrounds (low opacity)",
+      "Glowing orbs in hero sections"
+    ]
+  },
+  "layouts": {
+    "landing_page": {
+      "hero": "Full screen 'Portal'. Centered mandala animation. Large serif typography. 'Enter the Studio' CTA.",
+      "grid_system": "Bento Grid (Mode A) for features. Asymmetrical.",
+      "scrolling": "Use 'Lenis' for smooth scrolling momentum."
+    },
+    "dashboard": {
+      "structure": "Sidebar (collapsible) + Main Content Area.",
+      "gallery": "Masonry grid for generated art. No uniform squares."
+    },
+    "creation_studio": {
+      "structure": "The Altar Layout. Center: Canvas/Preview. Left: Intention/Inputs. Right: Geometry/Style Controls. Bottom: Action Bar.",
+      "vibe": "Immersive, distraction-free. Darken the UI when generating."
+    }
+  },
+  "media": {
+    "image_urls": {
+      "hero_backgrounds": [
+        "https://images.unsplash.com/photo-1765120298918-e9932c6c0332?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "https://images.unsplash.com/photo-1760443267021-8df5fa55204e?crop=entropy&cs=srgb&fm=jpg&q=85"
+      ],
+      "mandala_examples": [
+        "https://images.unsplash.com/photo-1763930286396-51eb06f6f23a?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "https://images.unsplash.com/photo-1734361469807-7c83d76d1a8d?crop=entropy&cs=srgb&fm=jpg&q=85"
+      ],
+      "mystic_lifestyle": [
+        "https://images.unsplash.com/photo-1738084843875-48f8118c87af?crop=entropy&cs=srgb&fm=jpg&q=85",
+        "https://images.unsplash.com/photo-1761588569107-cff1004743ce?crop=entropy&cs=srgb&fm=jpg&q=85"
+      ],
+      "geometry_details": [
+        "https://images.unsplash.com/photo-1711075781376-bc5107736730?crop=entropy&cs=srgb&fm=jpg&q=85"
+      ]
+    },
+    "icons": "Use 'Lucide React' for UI icons. Use 'Phosphor Icons' (Thin weight) if possible for more elegance."
+  },
+  "motion": {
+    "libraries": ["framer-motion"],
+    "preferences": {
+      "reduced_motion": "Respect system preferences.",
+      "transitions": "Spring-based, slow and heavy (mass: 1, stiffness: 80, damping: 20).",
+      "hover": "Subtle scale (1.02) and glow intensity increase."
+    }
+  },
+  "accessibility": {
+    "contrast": "Ensure text is readable on dark backgrounds. Use 'text-slate-200' instead of 'text-slate-400'.",
+    "focus_states": "Visible ring-2 ring-primary ring-offset-2 ring-offset-background.",
+    "semantics": "Use proper HTML5 tags (main, section, article, nav)."
+  },
+  "universal_guidelines": [
+    "Do not use generic 'Inter' font for headings.",
+    "Do not make the UI look like a standard admin dashboard. It should feel like a creative suite.",
+    "Use 2x more padding than usual.",
+    "All interactive elements must have `data-testid`.",
+    "Use 'sonner' for toasts.",
+    "Respect the 'Dark/Light' toggle requirement but prioritize Dark mode for the default 'Mystic' vibe."
+  ]
+}
