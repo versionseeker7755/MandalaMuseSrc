@@ -12,6 +12,12 @@ import uuid
 from datetime import datetime, timezone, timedelta
 import bcrypt
 import jwt
+import asyncio
+import re
+import hashlib
+import secrets
+import time
+import resend
 import base64
 import httpx
 from io import BytesIO
@@ -248,7 +254,7 @@ async def register(user_data: UserCreate):
 @api_router.post("/auth/login", response_model=TokenResponse)
 async def login(credentials: UserLogin):
     user = await db.users.find_one({"email": credentials.email}, {"_id": 0})
-    if not user or not verify_password(credentials.password, user.get("password_hash", "")):
+    if not user or not user.get("password_hash") or not verify_password(credentials.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
     token = create_jwt_token(user["user_id"], user["email"])
@@ -364,6 +370,103 @@ async def logout(request: Request, response: Response):
         await db.user_sessions.delete_one({"session_token": session_token})
     response.delete_cookie("session_token", path="/")
     return {"message": "Logged out"}
+
+# ============== PASSWORD RESET ==============
+
+RESET_TOKEN_TTL = timedelta(hours=1)
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "https://urbantechmuse.com").rstrip("/")
+_reset_attempts: Dict[str, List[float]] = {}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _hash_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _too_many_reset_requests(key: str, limit: int = 5, window_seconds: int = 3600) -> bool:
+    now = time.time()
+    recent = [t for t in _reset_attempts.get(key, []) if now - t < window_seconds]
+    recent.append(now)
+    _reset_attempts[key] = recent
+    return len(recent) > limit
+
+
+GENERIC_RESET_MESSAGE = "If an account exists for that email, we've sent a link to reset your password."
+
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(body: ForgotPasswordRequest, request: Request):
+    """Email a one-time reset link. Always answers the same way, so it can't be used to check which emails have accounts."""
+    client_ip = request.client.host if request.client else "unknown"
+    email = body.email.lower().strip()
+    if _too_many_reset_requests(f"ip:{client_ip}") or _too_many_reset_requests(f"email:{email}", limit=3):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+
+    user = await db.users.find_one({"email": body.email}, {"_id": 0})
+    if not user:
+        user = await db.users.find_one({"email": {"$regex": f"^{re.escape(email)}$", "$options": "i"}}, {"_id": 0})
+    if user:
+        token = secrets.token_urlsafe(32)
+        await db.password_resets.delete_many({"user_id": user["user_id"]})
+        await db.password_resets.insert_one({
+            "user_id": user["user_id"],
+            "token_hash": _hash_reset_token(token),
+            "expires_at": datetime.now(timezone.utc) + RESET_TOKEN_TTL,
+            "created_at": datetime.now(timezone.utc),
+        })
+        link = f"{FRONTEND_URL}/reset-password?token={token}"
+        html = (
+            "<p>Hi,</p>"
+            "<p>Someone asked to reset the password for your MandalaMuse account. "
+            "If it was you, use this link within the next hour:</p>"
+            f'<p><a href="{link}">Reset my password</a></p>'
+            "<p>If you didn't ask for this, you can ignore this email. Your password won't change.</p>"
+        )
+        if config.RESEND_API_KEY and config.RESEND_API_KEY != "placeholder":
+            try:
+                await asyncio.to_thread(resend.Emails.send, {
+                    "from": config.SENDER_EMAIL,
+                    "to": [user["email"]],
+                    "subject": "Reset your MandalaMuse password",
+                    "html": html,
+                })
+            except Exception as e:
+                logger.error(f"Password reset email failed: {e}")
+        else:
+            logger.warning("RESEND_API_KEY not set: password reset email not sent")
+
+    return {"success": True, "message": GENERIC_RESET_MESSAGE}
+
+
+@api_router.post("/auth/reset-password")
+async def reset_password(body: ResetPasswordRequest, request: Request):
+    client_ip = request.client.host if request.client else "unknown"
+    if _too_many_reset_requests(f"reset-ip:{client_ip}", limit=10):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+
+    record = await db.password_resets.find_one({"token_hash": _hash_reset_token(body.token)}, {"_id": 0})
+    expires_at = record.get("expires_at") if record else None
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not record or not expires_at or expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired. Please request a new one.")
+
+    await db.users.update_one(
+        {"user_id": record["user_id"]},
+        {"$set": {"password_hash": hash_password(body.password), "password_changed_at": datetime.now(timezone.utc).isoformat()}},
+    )
+    # One-time use, and sign out other browser sessions (Google sign-in sessions)
+    await db.password_resets.delete_many({"user_id": record["user_id"]})
+    await db.user_sessions.delete_many({"user_id": record["user_id"]})
+    return {"success": True, "message": "Your password has been updated. You can sign in now."}
 
 # ============== ARTWORK GENERATION ==============
 
@@ -1021,14 +1124,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-@app.get("/api/download-backup")
-async def download_backup():
-    import os
-    path = "/app/mongodb_backup.tar.gz"
-    if not os.path.exists(path):
-        raise HTTPException(status_code=404, detail="Backup file not found")
-    return FileResponse(path, media_type="application/gzip", filename="mongodb_backup.tar.gz")
 
 
 @app.on_event("shutdown")
