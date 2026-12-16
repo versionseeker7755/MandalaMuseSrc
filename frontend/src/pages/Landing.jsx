@@ -335,7 +335,7 @@ const Landing = () => {
           >
             <h2 id="pricing-heading" className="font-heading text-4xl md:text-5xl mb-6">Simple Credit System</h2>
             <p className="text-muted-foreground text-lg">
-              Start free with 10 credits. Buy more as you need.
+              Start free with 10 credits when you verify your email. Buy more as you need.
             </p>
           </motion.header>
 

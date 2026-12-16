@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Button } from '../components/ui/button';
 import { useAuth, useTheme, API } from '../App';
 import { toast } from 'sonner';
+import VerifyEmailBanner from '../components/VerifyEmailBanner';
 import { 
   CircleDot, Plus, Sun, Moon, LogOut, Coins, Settings,
   Image, Trash2, Eye, LayoutDashboard, Wand2, Bookmark
@@ -175,6 +176,7 @@ const Dashboard = () => {
       {/* Main Content */}
       <main className="pt-24 pb-12 px-6">
         <div className="max-w-7xl mx-auto">
+          <VerifyEmailBanner />
           {/* Header */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10">
             <div>

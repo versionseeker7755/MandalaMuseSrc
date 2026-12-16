@@ -82,6 +82,8 @@ class UserResponse(BaseModel):
     name: str
     picture: Optional[str] = None
     credits: int = 10
+    # Accounts made before email verification existed have no flag and count as verified.
+    email_verified: bool = True
     created_at: datetime
 
 class TokenResponse(BaseModel):
@@ -237,22 +239,14 @@ async def register(user_data: UserCreate, request: Request):
         "name": user_data.name,
         "password_hash": hash_password(user_data.password),
         "picture": None,
-        "credits": 10,  # Free starter credits
+        # The 10 free credits arrive when the email is verified (see /auth/verify-email),
+        # so throwaway addresses can't collect free AI generations.
+        "credits": 0,
+        "email_verified": False,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.users.insert_one(user_doc)
-    
-    # Log initial credits for audit trail
-    await db.credit_history.insert_one({
-        "user_id": user_id,
-        "type": "signup_bonus",
-        "amount": 10,
-        "balance_after": 10,
-        "description": "Welcome bonus - 10 free credits",
-        "reference_id": None,
-        "reference_type": "registration",
-        "created_at": datetime.now(timezone.utc)
-    })
+    await _send_verification_email(user_id, user_data.email, user_data.name)
     
     token = create_jwt_token(user_id, user_data.email)
     user_doc.pop("password_hash", None)
@@ -308,6 +302,8 @@ async def process_session(request: Request, response: Response):
             "name": session_data.get("name", "User"),
             "picture": session_data.get("picture"),
             "credits": 10,
+            "email_verified": True,  # Google has verified this address
+            "signup_bonus_granted": True,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.users.insert_one(user)
@@ -487,6 +483,94 @@ async def reset_password(body: ResetPasswordRequest, request: Request):
     await db.user_sessions.delete_many({"user_id": record["user_id"]})
     return {"success": True, "message": "Your password has been updated. You can sign in now."}
 
+
+# ============== EMAIL VERIFICATION ==============
+
+SIGNUP_BONUS_CREDITS = 10
+VERIFY_TOKEN_TTL = timedelta(hours=48)
+
+
+async def _send_verification_email(user_id: str, email: str, name: str) -> None:
+    """Email a one-time link that verifies the address and adds the free starter credits."""
+    token = secrets.token_urlsafe(32)
+    await db.email_verifications.delete_many({"user_id": user_id})
+    await db.email_verifications.insert_one({
+        "user_id": user_id,
+        "token_hash": _hash_reset_token(token),
+        "expires_at": datetime.now(timezone.utc) + VERIFY_TOKEN_TTL,
+        "created_at": datetime.now(timezone.utc),
+    })
+    link = f"{FRONTEND_URL}/verify-email?token={token}"
+    safe_name = (name or "there").replace("<", "").replace(">", "")
+    html = (
+        f"<p>Hi {safe_name},</p>"
+        "<p>Welcome to MandalaMuse. Confirm your email to get your "
+        f"{SIGNUP_BONUS_CREDITS} free credits:</p>"
+        f'<p><a href="{link}">Verify my email</a></p>'
+        "<p>The link works for 48 hours. If you didn't create an account, you can ignore this email.</p>"
+    )
+    if config.RESEND_API_KEY and config.RESEND_API_KEY != "placeholder":
+        try:
+            await asyncio.to_thread(resend.Emails.send, {
+                "from": config.SENDER_EMAIL,
+                "to": [email],
+                "subject": "Verify your email for 10 free MandalaMuse credits",
+                "html": html,
+            })
+        except Exception as e:
+            logger.error(f"Verification email failed: {e}")
+    else:
+        logger.warning("RESEND_API_KEY not set: verification email not sent")
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+@api_router.post("/auth/verify-email")
+async def verify_email(body: VerifyEmailRequest, request: Request):
+    if _too_many_reset_requests(f"verify-ip:{_client_ip(request)}", limit=20):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+    record = await db.email_verifications.find_one({"token_hash": _hash_reset_token(body.token)}, {"_id": 0})
+    expires_at = record.get("expires_at") if record else None
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not record or not expires_at or expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired. Sign in and send a new one.")
+
+    user_id = record["user_id"]
+    await db.users.update_one({"user_id": user_id}, {"$set": {"email_verified": True}})
+    # Add the starter credits once: only the request that sets the flag gets them.
+    granted = await db.users.find_one_and_update(
+        {"user_id": user_id, "signup_bonus_granted": {"$ne": True}},
+        {"$set": {"signup_bonus_granted": True}, "$inc": {"credits": SIGNUP_BONUS_CREDITS}},
+        projection={"_id": 0, "credits": 1},
+        return_document=ReturnDocument.BEFORE,
+    )
+    await db.email_verifications.delete_many({"user_id": user_id})
+    if granted:
+        await db.credit_history.insert_one({
+            "user_id": user_id,
+            "type": "signup_bonus",
+            "amount": SIGNUP_BONUS_CREDITS,
+            "balance_after": granted.get("credits", 0) + SIGNUP_BONUS_CREDITS,
+            "description": f"Welcome bonus - {SIGNUP_BONUS_CREDITS} free credits (email verified)",
+            "reference_id": None,
+            "reference_type": "registration",
+            "created_at": datetime.now(timezone.utc),
+        })
+    return {"success": True, "credits_added": SIGNUP_BONUS_CREDITS if granted else 0}
+
+
+@api_router.post("/auth/resend-verification")
+async def resend_verification(user: dict = Depends(get_current_user)):
+    if user.get("email_verified", True):
+        return {"success": True, "message": "Your email is already verified."}
+    if _too_many_reset_requests(f"verify-resend:{user['user_id']}", limit=3):
+        raise HTTPException(status_code=429, detail="Too many emails sent. Please wait an hour and try again.")
+    await _send_verification_email(user["user_id"], user["email"], user.get("name", ""))
+    return {"success": True, "message": "We sent a new verification link to your email."}
+
 # ============== ARTWORK GENERATION ==============
 
 def generate_meaning_card(intention: str, tradition: str, geometry: str, symmetry: int, output_profile: str = "sigil") -> dict:
@@ -630,6 +714,8 @@ async def generate_artwork(params: ArtworkCreate, user: dict = Depends(get_curre
         return_document=ReturnDocument.BEFORE,
     )
     if not before:
+        if user.get("email_verified", True) is False:
+            raise HTTPException(status_code=402, detail="Verify your email to get your 10 free credits. Check your inbox, or resend the link from your gallery.")
         raise HTTPException(status_code=402, detail="Insufficient credits")
     balance_after = before.get("credits", 1) - 1
     try:

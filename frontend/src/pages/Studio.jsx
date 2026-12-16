@@ -23,6 +23,7 @@ import {
   Slider
 } from '../components/ui/slider';
 import TermsOfUseModal from '../components/TermsOfUseModal';
+import VerifyEmailBanner from '../components/VerifyEmailBanner';
 
 const TRADITIONS = [
   { value: 'vedic', label: 'Vedic', icon: '🕉️', description: 'Ancient Hindu/Buddhist patterns' },
@@ -325,6 +326,7 @@ const Studio = () => {
       {/* Main Content */}
       <main className="pt-24 pb-12 px-6">
         <div className="max-w-4xl mx-auto">
+          <VerifyEmailBanner />
           {/* Progress */}
           <div className="mb-10">
             <div className="flex items-center justify-between mb-2">

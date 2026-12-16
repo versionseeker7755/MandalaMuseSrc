@@ -59,8 +59,8 @@ const Register = () => {
 
       const data = await response.json();
       login(data.user, data.access_token);
-      toast.success('Welcome to MandalaMuse! You have 10 free credits.');
-      navigate('/studio', { replace: true });
+      toast.success('Welcome to MandalaMuse! Check your email to verify it and get 10 free credits.');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       toast.error(err.message || 'Registration failed. Please try again.');
     } finally {

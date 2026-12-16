@@ -15,6 +15,11 @@ MandalaMuse is an AI-powered micro-SaaS that generates ritual-ready sacred geome
 - **Admin Portal** — User management, artwork viewer, bug reports, transaction history, email center
 - **Meaning Cards** — Auto-generated symbolism breakdowns and ritual prompts for each artwork
 
+
+### Free credits and email verification
+
+New email/password accounts start with 0 credits and get **10 free credits once they verify their email** (link valid 48 hours; "Resend the email" on the gallery page). Google sign-ins are already verified and get the credits right away. Accounts created before this change are treated as verified. For a demo login, create the account and add credits from Admin → Gift credits; it doesn't need to be verified.
+
 ## Tech Stack
 
 | Layer     | Technology                              |
