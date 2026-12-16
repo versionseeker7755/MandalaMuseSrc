@@ -25,16 +25,16 @@ const PACKAGES = [
     name: 'Creator Pack',
     credits: 30,
     price: 12,
-    description: 'Best value for creators',
+    description: 'Our most popular pack',
     icon: <Zap className="w-6 h-6" />,
     popular: true,
   },
   {
     id: 'unlimited',
-    name: 'Unlimited Pack',
+    name: 'Studio Pack',
     credits: 100,
     price: 35,
-    description: 'For serious creators',
+    description: 'Lowest price per generation',
     icon: <Sparkles className="w-6 h-6" />,
     popular: false,
   },
@@ -305,7 +305,7 @@ const Credits = () => {
                   >
                     {pkg.popular && (
                       <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-4 py-1 bg-primary text-primary-foreground text-xs font-semibold rounded-full uppercase tracking-wide">
-                        Best Value
+                        Most Popular
                       </div>
                     )}
 

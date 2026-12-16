@@ -335,7 +335,7 @@ const Landing = () => {
           >
             <h2 id="pricing-heading" className="font-heading text-4xl md:text-5xl mb-6">Simple Credit System</h2>
             <p className="text-muted-foreground text-lg">
-              Start free with 10 credits. Buy more as you need.
+              Start free with 10 credits when you verify your email. Buy more as you need.
             </p>
           </motion.header>
 
@@ -343,7 +343,7 @@ const Landing = () => {
             {[
               { name: "Starter", credits: 10, price: 5, popular: false },
               { name: "Creator", credits: 30, price: 12, popular: true },
-              { name: "Unlimited", credits: 100, price: 35, popular: false },
+              { name: "Studio", credits: 100, price: 35, popular: false },
             ].map((plan, index) => (
               <motion.article
                 key={index}

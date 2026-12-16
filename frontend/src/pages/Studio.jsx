@@ -23,6 +23,7 @@ import {
   Slider
 } from '../components/ui/slider';
 import TermsOfUseModal from '../components/TermsOfUseModal';
+import VerifyEmailBanner from '../components/VerifyEmailBanner';
 
 const TRADITIONS = [
   { value: 'vedic', label: 'Vedic', icon: '🕉️', description: 'Ancient Hindu/Buddhist patterns' },
@@ -140,6 +141,11 @@ const Studio = () => {
   const [strokeLinecap, setStrokeLinecap] = useState('round');
   const [strokeLinejoin, setStrokeLinejoin] = useState('round');
 
+  // Start each step at the top of the page
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [step]);
+
   useEffect(() => {
     fetchPresets();
   }, []);
@@ -232,8 +238,12 @@ const Studio = () => {
       });
 
       if (!res.ok) {
-        const error = await res.json();
-        throw new Error(error.detail || 'Generation failed');
+        const error = await res.json().catch(() => ({}));
+        // Validation errors come back as a list; show one readable line instead of [object Object]
+        const detail = Array.isArray(error.detail)
+          ? 'Please keep your intention under 300 characters.'
+          : error.detail;
+        throw new Error(detail || 'Generation failed');
       }
 
       const artwork = await res.json();
@@ -316,6 +326,7 @@ const Studio = () => {
       {/* Main Content */}
       <main className="pt-24 pb-12 px-6">
         <div className="max-w-4xl mx-auto">
+          <VerifyEmailBanner />
           {/* Progress */}
           <div className="mb-10">
             <div className="flex items-center justify-between mb-2">
@@ -376,6 +387,7 @@ const Studio = () => {
                     placeholder="e.g., Manifest abundance and creative flow in my work..."
                     value={intention}
                     onChange={(e) => setIntention(e.target.value)}
+                    maxLength={300}
                     className="min-h-[120px] text-lg"
                     data-testid="intention-input"
                   />
@@ -701,6 +713,8 @@ const Studio = () => {
             {step < totalSteps ? (
               <Button
                 onClick={() => setStep(s => Math.min(totalSteps, s + 1))}
+                disabled={step === 1 && !intention.trim()}
+                title={step === 1 && !intention.trim() ? 'Pick or write an intention first' : undefined}
                 className="rounded-full gap-2"
                 data-testid="next-step-btn"
               >

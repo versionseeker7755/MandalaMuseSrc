@@ -47,14 +47,20 @@ const Register = () => {
         }
       }
 
+      if (response.status === 429) {
+        throw new Error('Too many new accounts from this network. Please try again later.');
+      }
+      if (response.status === 422) {
+        throw new Error('Please use a valid email and a password of at least 8 characters.');
+      }
       if (!response.ok) {
         throw new Error('Registration failed. Please try again.');
       }
 
       const data = await response.json();
       login(data.user, data.access_token);
-      toast.success('Welcome to MandalaMuse! You have 10 free credits.');
-      navigate('/studio', { replace: true });
+      toast.success('Welcome to MandalaMuse! Check your email to verify it and get 10 free credits.');
+      navigate('/dashboard', { replace: true });
     } catch (err) {
       toast.error(err.message || 'Registration failed. Please try again.');
     } finally {
@@ -148,7 +154,8 @@ const Register = () => {
                   className="pl-10"
                   data-testid="register-password-input"
                   required
-                  minLength={6}
+                  minLength={8}
+                  title="At least 8 characters"
                 />
               </div>
             </div>

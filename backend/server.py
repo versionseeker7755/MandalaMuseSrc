@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ReturnDocument
 import os
 import logging
 from pathlib import Path
@@ -67,8 +68,8 @@ logger = logging.getLogger(__name__)
 
 class UserCreate(BaseModel):
     email: EmailStr
-    password: str
-    name: str
+    password: str = Field(min_length=8, max_length=128)
+    name: str = Field(min_length=1, max_length=80)
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -81,6 +82,8 @@ class UserResponse(BaseModel):
     name: str
     picture: Optional[str] = None
     credits: int = 10
+    # Accounts made before email verification existed have no flag and count as verified.
+    email_verified: bool = True
     created_at: datetime
 
 class TokenResponse(BaseModel):
@@ -89,7 +92,7 @@ class TokenResponse(BaseModel):
     user: UserResponse
 
 class ArtworkCreate(BaseModel):
-    intention: str
+    intention: str = Field(min_length=1, max_length=300)
     tradition: str = "vedic"  # vedic, hermetic, minimalist, art_nouveau, sci_fi_mystic
     geometry_framework: str = "flower_of_life"  # seed_of_life, flower_of_life, golden_ratio, metatron, vesica_piscis, yin_yang, sri_yantra
     symmetry_type: int = 8  # 4, 6, 8, 12
@@ -151,7 +154,7 @@ class CheckoutResponse(BaseModel):
 CREDIT_PACKAGES = {
     "starter": {"credits": 10, "price": 5.00, "name": "Starter Pack"},
     "creator": {"credits": 30, "price": 12.00, "name": "Creator Pack"},
-    "unlimited": {"credits": 100, "price": 35.00, "name": "Unlimited Pack"},
+    "unlimited": {"credits": 100, "price": 35.00, "name": "Studio Pack"},  # id kept for existing transactions
 }
 
 # ============== AUTH HELPERS ==============
@@ -211,9 +214,18 @@ async def get_current_user(request: Request) -> dict:
 
 # ============== AUTH ROUTES ==============
 
+def _email_query(email: str) -> dict:
+    """Case-insensitive match, so Name@x.com and name@x.com are the same account."""
+    return {"email": {"$regex": f"^{re.escape(email.strip())}$", "$options": "i"}}
+
+
 @api_router.post("/auth/register", response_model=TokenResponse)
-async def register(user_data: UserCreate):
-    existing = await db.users.find_one({"email": user_data.email})
+async def register(user_data: UserCreate, request: Request):
+    # Each new account gets free credits, so limit sign-ups per visitor to slow down credit farming.
+    if _too_many_reset_requests(f"register-ip:{_client_ip(request)}", limit=5, window_seconds=3600):
+        raise HTTPException(status_code=429, detail="Too many new accounts from this network. Please try again later.")
+    user_data.email = user_data.email.lower().strip()
+    existing = await db.users.find_one(_email_query(user_data.email))
     if existing:
         raise HTTPException(
             status_code=400, 
@@ -227,22 +239,14 @@ async def register(user_data: UserCreate):
         "name": user_data.name,
         "password_hash": hash_password(user_data.password),
         "picture": None,
-        "credits": 10,  # Free starter credits
+        # The 10 free credits arrive when the email is verified (see /auth/verify-email),
+        # so throwaway addresses can't collect free AI generations.
+        "credits": 0,
+        "email_verified": False,
         "created_at": datetime.now(timezone.utc).isoformat()
     }
     await db.users.insert_one(user_doc)
-    
-    # Log initial credits for audit trail
-    await db.credit_history.insert_one({
-        "user_id": user_id,
-        "type": "signup_bonus",
-        "amount": 10,
-        "balance_after": 10,
-        "description": "Welcome bonus - 10 free credits",
-        "reference_id": None,
-        "reference_type": "registration",
-        "created_at": datetime.now(timezone.utc)
-    })
+    await _send_verification_email(user_id, user_data.email, user_data.name)
     
     token = create_jwt_token(user_id, user_data.email)
     user_doc.pop("password_hash", None)
@@ -253,7 +257,7 @@ async def register(user_data: UserCreate):
 
 @api_router.post("/auth/login", response_model=TokenResponse)
 async def login(credentials: UserLogin):
-    user = await db.users.find_one({"email": credentials.email}, {"_id": 0})
+    user = await db.users.find_one({"email": credentials.email}, {"_id": 0}) or await db.users.find_one(_email_query(credentials.email), {"_id": 0})
     if not user or not user.get("password_hash") or not verify_password(credentials.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid credentials")
     
@@ -298,6 +302,8 @@ async def process_session(request: Request, response: Response):
             "name": session_data.get("name", "User"),
             "picture": session_data.get("picture"),
             "credits": 10,
+            "email_verified": True,  # Google has verified this address
+            "signup_bonus_granted": True,
             "created_at": datetime.now(timezone.utc).isoformat()
         }
         await db.users.insert_one(user)
@@ -387,6 +393,15 @@ class ResetPasswordRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+def _client_ip(request: Request) -> str:
+    """Visitor IP. The app runs behind a proxy, so the first X-Forwarded-For entry is the visitor;
+    request.client.host alone would be the proxy and every visitor would share one limit."""
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 def _hash_reset_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -405,7 +420,7 @@ GENERIC_RESET_MESSAGE = "If an account exists for that email, we've sent a link 
 @api_router.post("/auth/forgot-password")
 async def forgot_password(body: ForgotPasswordRequest, request: Request):
     """Email a one-time reset link. Always answers the same way, so it can't be used to check which emails have accounts."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     email = body.email.lower().strip()
     if _too_many_reset_requests(f"ip:{client_ip}") or _too_many_reset_requests(f"email:{email}", limit=3):
         raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
@@ -448,7 +463,7 @@ async def forgot_password(body: ForgotPasswordRequest, request: Request):
 
 @api_router.post("/auth/reset-password")
 async def reset_password(body: ResetPasswordRequest, request: Request):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     if _too_many_reset_requests(f"reset-ip:{client_ip}", limit=10):
         raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
 
@@ -467,6 +482,94 @@ async def reset_password(body: ResetPasswordRequest, request: Request):
     await db.password_resets.delete_many({"user_id": record["user_id"]})
     await db.user_sessions.delete_many({"user_id": record["user_id"]})
     return {"success": True, "message": "Your password has been updated. You can sign in now."}
+
+
+# ============== EMAIL VERIFICATION ==============
+
+SIGNUP_BONUS_CREDITS = 10
+VERIFY_TOKEN_TTL = timedelta(hours=48)
+
+
+async def _send_verification_email(user_id: str, email: str, name: str) -> None:
+    """Email a one-time link that verifies the address and adds the free starter credits."""
+    token = secrets.token_urlsafe(32)
+    await db.email_verifications.delete_many({"user_id": user_id})
+    await db.email_verifications.insert_one({
+        "user_id": user_id,
+        "token_hash": _hash_reset_token(token),
+        "expires_at": datetime.now(timezone.utc) + VERIFY_TOKEN_TTL,
+        "created_at": datetime.now(timezone.utc),
+    })
+    link = f"{FRONTEND_URL}/verify-email?token={token}"
+    safe_name = (name or "there").replace("<", "").replace(">", "")
+    html = (
+        f"<p>Hi {safe_name},</p>"
+        "<p>Welcome to MandalaMuse. Confirm your email to get your "
+        f"{SIGNUP_BONUS_CREDITS} free credits:</p>"
+        f'<p><a href="{link}">Verify my email</a></p>'
+        "<p>The link works for 48 hours. If you didn't create an account, you can ignore this email.</p>"
+    )
+    if config.RESEND_API_KEY and config.RESEND_API_KEY != "placeholder":
+        try:
+            await asyncio.to_thread(resend.Emails.send, {
+                "from": config.SENDER_EMAIL,
+                "to": [email],
+                "subject": "Verify your email for 10 free MandalaMuse credits",
+                "html": html,
+            })
+        except Exception as e:
+            logger.error(f"Verification email failed: {e}")
+    else:
+        logger.warning("RESEND_API_KEY not set: verification email not sent")
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+@api_router.post("/auth/verify-email")
+async def verify_email(body: VerifyEmailRequest, request: Request):
+    if _too_many_reset_requests(f"verify-ip:{_client_ip(request)}", limit=20):
+        raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+    record = await db.email_verifications.find_one({"token_hash": _hash_reset_token(body.token)}, {"_id": 0})
+    expires_at = record.get("expires_at") if record else None
+    if isinstance(expires_at, datetime) and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not record or not expires_at or expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired. Sign in and send a new one.")
+
+    user_id = record["user_id"]
+    await db.users.update_one({"user_id": user_id}, {"$set": {"email_verified": True}})
+    # Add the starter credits once: only the request that sets the flag gets them.
+    granted = await db.users.find_one_and_update(
+        {"user_id": user_id, "signup_bonus_granted": {"$ne": True}},
+        {"$set": {"signup_bonus_granted": True}, "$inc": {"credits": SIGNUP_BONUS_CREDITS}},
+        projection={"_id": 0, "credits": 1},
+        return_document=ReturnDocument.BEFORE,
+    )
+    await db.email_verifications.delete_many({"user_id": user_id})
+    if granted:
+        await db.credit_history.insert_one({
+            "user_id": user_id,
+            "type": "signup_bonus",
+            "amount": SIGNUP_BONUS_CREDITS,
+            "balance_after": granted.get("credits", 0) + SIGNUP_BONUS_CREDITS,
+            "description": f"Welcome bonus - {SIGNUP_BONUS_CREDITS} free credits (email verified)",
+            "reference_id": None,
+            "reference_type": "registration",
+            "created_at": datetime.now(timezone.utc),
+        })
+    return {"success": True, "credits_added": SIGNUP_BONUS_CREDITS if granted else 0}
+
+
+@api_router.post("/auth/resend-verification")
+async def resend_verification(user: dict = Depends(get_current_user)):
+    if user.get("email_verified", True):
+        return {"success": True, "message": "Your email is already verified."}
+    if _too_many_reset_requests(f"verify-resend:{user['user_id']}", limit=3):
+        raise HTTPException(status_code=429, detail="Too many emails sent. Please wait an hour and try again.")
+    await _send_verification_email(user["user_id"], user["email"], user.get("name", ""))
+    return {"success": True, "message": "We sent a new verification link to your email."}
 
 # ============== ARTWORK GENERATION ==============
 
@@ -511,8 +614,16 @@ def generate_meaning_card(intention: str, tradition: str, geometry: str, symmetr
     geometry_meanings = {
         "seed_of_life": "The Seed of Life represents the seven days of creation, containing the blueprint of the universe.",
         "flower_of_life": "The Flower of Life holds the patterns of creation, connecting all living things through sacred proportion.",
-        "golden_ratio": "The Golden Spiral reflects nature's perfect growth pattern, found in galaxies, shells, and flowers.",
-        "metatron": "Metatron's Cube contains all Platonic solids, representing the architecture of the cosmos."
+        "golden_spiral": "The Golden Spiral reflects nature's growth pattern, found in galaxies, shells, and flowers.",
+        "golden_ratio": "The Golden Spiral reflects nature's growth pattern, found in galaxies, shells, and flowers.",
+        "metatron": "Metatron's Cube contains all Platonic solids, representing the architecture of the cosmos.",
+        "vesica_piscis": "The Vesica Piscis is the space where two circles meet: the meeting of opposites from which new forms are born.",
+        "yin_yang": "Yin and Yang hold two forces in one circle, each containing a seed of the other, in constant balance.",
+        "sri_yantra": "The Sri Yantra's interlocking triangles join the masculine and feminine, rising and descending, around a single center point.",
+        "sigil_hexagonal": "The hexagonal sigil builds on six-fold order, the structure of honeycombs and snowflakes, around a dual center.",
+        "sigil_core": "The core sigil is built from the golden ratio itself, each circle scaled by phi from the last.",
+        "nested_mandala": "Nested rings scaled by the golden ratio draw the eye inward, layer by layer, toward the center.",
+        "torus_knot": "The torus knot is one unbroken line looping around a ring: continuous flow with no beginning and no end."
     }
     
     symmetry_meanings = {
@@ -591,10 +702,32 @@ The artwork should be:
 async def generate_artwork(params: ArtworkCreate, user: dict = Depends(get_current_user)):
     """Generate sacred geometry artwork - vector (procedural) or AI mode"""
     
-    # Check credits
-    if user.get("credits", 0) < 1:
+    params.intention = params.intention.strip()
+    if not params.intention:
+        raise HTTPException(status_code=400, detail="Please enter an intention")
+
+    # Take the credit before generating, in one step: two quick clicks can't both spend the last credit.
+    before = await db.users.find_one_and_update(
+        {"user_id": user["user_id"], "credits": {"$gte": 1}},
+        {"$inc": {"credits": -1}},
+        projection={"_id": 0, "credits": 1},
+        return_document=ReturnDocument.BEFORE,
+    )
+    if not before:
+        if user.get("email_verified", True) is False:
+            raise HTTPException(status_code=402, detail="Verify your email to get your 10 free credits. Check your inbox, or resend the link from your gallery.")
         raise HTTPException(status_code=402, detail="Insufficient credits")
-    
+    balance_after = before.get("credits", 1) - 1
+    try:
+        return await _generate_and_save(params, user, balance_after)
+    except Exception:
+        # Generation failed: give the credit back.
+        await db.users.update_one({"user_id": user["user_id"]}, {"$inc": {"credits": 1}})
+        raise
+
+
+async def _generate_and_save(params: ArtworkCreate, user: dict, balance_after: int) -> ArtworkResponse:
+
     logger.info(f"Generating artwork for user {user['user_id']} with intention: {params.intention}, mode: {params.generation_mode}")
     
     svg_data = None
@@ -634,7 +767,7 @@ async def generate_artwork(params: ArtworkCreate, user: dict = Depends(get_curre
             logger.info(f"Vector geometry generated successfully (SVG + PNG) - Profile: {params.output_profile}, Linecap: {params.stroke_linecap}, Linejoin: {params.stroke_linejoin}")
         except Exception as e:
             logger.error(f"Vector generation failed: {e}")
-            raise HTTPException(status_code=500, detail=f"Vector generation failed: {str(e)}")
+            raise HTTPException(status_code=500, detail="Vector generation failed. Your credit was not used; please try again.")
     else:
         # Use AI generation (slower, more artistic)
         main_image_base64 = await generate_sacred_art(params)
@@ -669,18 +802,13 @@ async def generate_artwork(params: ArtworkCreate, user: dict = Depends(get_curre
     
     await db.artworks.insert_one(artwork_doc)
     
-    # Deduct credit (vector mode could be free or cheaper in future)
-    await db.users.update_one(
-        {"user_id": user["user_id"]},
-        {"$inc": {"credits": -1}}
-    )
-    
+    # The credit was already taken before generating (see generate_artwork).
     # Log credit usage for audit trail
     await db.credit_history.insert_one({
         "user_id": user["user_id"],
         "type": "usage",
         "amount": -1,
-        "balance_after": user.get("credits", 0) - 1,
+        "balance_after": balance_after,
         "description": f"Artwork generation: {params.geometry_framework}",
         "reference_id": artwork_id,
         "reference_type": "artwork",
@@ -940,17 +1068,23 @@ async def get_payment_status(session_id: str, user: dict = Depends(get_current_u
     stripe_checkout = StripeCheckout(api_key=STRIPE_API_KEY, webhook_url="")
     status = await stripe_checkout.get_checkout_status(session_id)
     
-    if status.payment_status == "paid" and txn["payment_status"] != "paid":
-        # Get current user credits for balance calculation
-        current_user = await db.users.find_one({"user_id": user["user_id"]})
-        current_credits = current_user.get("credits", 0) if current_user else 0
-        new_balance = current_credits + txn["credits"]
-        
-        # Credit user (only once)
-        await db.users.update_one(
-            {"user_id": user["user_id"]},
-            {"$inc": {"credits": txn["credits"]}}
+    if status.payment_status == "paid":
+        # Mark the transaction paid in one step; only the request that wins this adds the credits,
+        # so two status checks at the same time can't credit the same payment twice.
+        claimed = await db.payment_transactions.update_one(
+            {"session_id": session_id, "user_id": user["user_id"], "payment_status": {"$ne": "paid"}},
+            {"$set": {"payment_status": "paid", "completed_at": datetime.now(timezone.utc).isoformat()}}
         )
+        if claimed.modified_count == 0:
+            return {"status": "complete", "payment_status": "paid", "credits_added": txn["credits"]}
+
+        updated_user = await db.users.find_one_and_update(
+            {"user_id": user["user_id"]},
+            {"$inc": {"credits": txn["credits"]}},
+            projection={"_id": 0, "credits": 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        new_balance = (updated_user or {}).get("credits", 0)
         
         # Log credit purchase for audit trail
         await db.credit_history.insert_one({
@@ -963,12 +1097,6 @@ async def get_payment_status(session_id: str, user: dict = Depends(get_current_u
             "reference_type": "payment",
             "created_at": datetime.now(timezone.utc)
         })
-        
-        # Update transaction
-        await db.payment_transactions.update_one(
-            {"session_id": session_id},
-            {"$set": {"payment_status": "paid", "completed_at": datetime.now(timezone.utc).isoformat()}}
-        )
         
         return {"status": "complete", "payment_status": "paid", "credits_added": txn["credits"]}
     
