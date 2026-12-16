@@ -343,7 +343,7 @@ const Landing = () => {
             {[
               { name: "Starter", credits: 10, price: 5, popular: false },
               { name: "Creator", credits: 30, price: 12, popular: true },
-              { name: "Unlimited", credits: 100, price: 35, popular: false },
+              { name: "Studio", credits: 100, price: 35, popular: false },
             ].map((plan, index) => (
               <motion.article
                 key={index}
